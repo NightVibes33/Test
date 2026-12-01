@@ -1,0 +1,44 @@
+name: Sign Mega Source Importer Shortcut
+
+on:
+  push:
+    branches:
+      - temp/mega-source-shortcut-sign-20261201
+    paths:
+      - mega-shortcut/**
+      - .github/workflows/sign-mega-source-shortcut.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign-shortcut:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Build native Shortcut from 106 repositories
+        run: |
+          set -euo pipefail
+          python3 mega-shortcut/build.py "Mega-Source-Importer-unsigned.shortcut"
+          file "Mega-Source-Importer-unsigned.shortcut"
+
+      - name: Sign for import by anyone
+        run: |
+          set -euo pipefail
+          shortcuts sign --mode anyone \
+            --input "Mega-Source-Importer-unsigned.shortcut" \
+            --output "Mega-Source-Importer-signed.shortcut"
+          test -s "Mega-Source-Importer-signed.shortcut"
+          file "Mega-Source-Importer-signed.shortcut"
+
+      - name: Upload genuinely signed Apple Shortcut
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mega-Source-Importer-signed
+          path: Mega-Source-Importer-signed.shortcut
+          if-no-files-found: error
+          retention-days: 30
