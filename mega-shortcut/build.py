@@ -48,8 +48,13 @@ def launch(installer, urls):
     text = installer + "\n" + "\n".join(urls)
     url = ("shortcuts://run-shortcut?name=iOS%20Hub%20Source%20Import"
            "&input=text&text=" + quote(text, safe=""))
+    if len(urls) == 1:
+        schemes = {"livecontainer": "livecontainer://source?url=", "sidestore": "sidestore://source?url=", "altstore": "altstore://source?url="}
+        if installer in schemes:
+            url = schemes[installer] + quote(urls[0], safe="")
     action("url", {"WFURLActionURL": url})
-    action("openurl")
+    action("openurl", {"WFInput": url})
+
 
 
 def installer_menu(installer):
