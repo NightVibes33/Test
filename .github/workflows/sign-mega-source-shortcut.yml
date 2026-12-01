@@ -26,13 +26,29 @@ jobs:
           python3 mega-shortcut/build.py "Mega-Source-Importer-unsigned.shortcut"
           file "Mega-Source-Importer-unsigned.shortcut"
 
-      - name: Sign for import by anyone
+      - name: Sign for import by anyone (Apple, then Shortcuty fallback)
         run: |
           set -euo pipefail
-          shortcuts sign --mode anyone \
+          if shortcuts sign --mode anyone \
             --input "Mega-Source-Importer-unsigned.shortcut" \
-            --output "Mega-Source-Importer-signed.shortcut"
-          test -s "Mega-Source-Importer-signed.shortcut"
+            --output "Mega-Source-Importer-signed.shortcut"; then
+            echo "Signed with Apple's built-in Shortcuts command."
+          else
+            echo "Runner has no iCloud account; using Shortcuty's public signing API."
+            curl --fail --show-error --silent --location --retry 2 \
+              --max-time 180 \
+              --form 'file=@Mega-Source-Importer-unsigned.shortcut' \
+              --output "Mega-Source-Importer-signed.shortcut" \
+              'https://sign.shortcuty.app/api/v1/sign'
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("Mega-Source-Importer-signed.shortcut")
+          b = p.read_bytes()
+          assert b[:4] == b"AEA1", f"Not a signed Apple Shortcut (size={len(b)}, prefix={b[:32]!r})"
+          assert len(b) > 1000, f"Signed file unusually short: {len(b)} bytes"
+          print(f"Verified Apple signed AEA1 container: {len(b)} bytes")
+          PY
           file "Mega-Source-Importer-signed.shortcut"
 
       - name: Upload genuinely signed Apple Shortcut
