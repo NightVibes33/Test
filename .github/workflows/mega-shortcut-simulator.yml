@@ -3,12 +3,21 @@ on:
   push:
     branches: [temp/mega-source-shortcut-sign-20261201]
     paths: [.github/workflows/mega-shortcut-simulator.yml]
+permissions:
+  actions: read
+  contents: read
 jobs:
   simulator:
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Mega-Source-Importer-signed
+          run-id: 46697025909
+          github-token: ${{ github.token }}
+          path: signed
       - name: Boot simulator and inspect Shortcuts
         run: |
           set -euo pipefail
@@ -22,13 +31,15 @@ jobs:
           if xcrun simctl launch "$DEVICE" com.apple.shortcuts > evidence/launch.txt 2>&1; then
             sleep 5
             xcrun simctl io "$DEVICE" screenshot evidence/02-shortcuts.png
-            python3 mega-shortcut/build.py "$PWD/evidence/test.shortcut"
-            xcrun simctl openurl "$DEVICE" "file://$PWD/evidence/test.shortcut" > evidence/import.txt 2>&1 || true
+            SIGNED="$PWD/signed/Mega-Source-Importer-signed.shortcut"
+            python3 -c 'import sys; assert open(sys.argv[1],"rb").read(4)==b"AEA1"' "$SIGNED"
+            xcrun simctl openurl "$DEVICE" "file://$SIGNED" > evidence/import.txt 2>&1 || { cat evidence/import.txt; exit 1; }
             sleep 5
             xcrun simctl io "$DEVICE" screenshot evidence/03-import-attempt.png
           else
             cat evidence/launch.txt
             echo "Shortcuts unavailable; UI test blocked" > evidence/result.txt
+            exit 1
           fi
       - uses: actions/upload-artifact@v4
         if: always()
