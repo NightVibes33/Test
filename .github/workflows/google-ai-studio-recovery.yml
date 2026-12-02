@@ -1,0 +1,75 @@
+name: Google AI Studio IPA recovery probe
+on:
+  push:
+    branches: [temp/google-ai-studio-recovery-20261201]
+    paths: ['.github/workflows/google-ai-studio-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Query Apple public storefronts and Internet Archive
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures, json, urllib.request, urllib.parse
+          def fetch(label, url):
+              try:
+                  with urllib.request.urlopen(url, timeout=15) as response:
+                      data=json.load(response)
+                  if 'resultCount' in data:
+                      print(label, 'resultCount:', data['resultCount'], flush=True)
+                  else:
+                      print(label, 'numFound:', data.get('response', {}).get('numFound'), flush=True)
+              except Exception as exc:
+                  print(label, type(exc).__name__, str(exc), flush=True)
+          jobs=[(c, 'https://itunes.apple.com/lookup?id=6761388855&country='+c) for c in ['us','gb','jp','ca','au','de','fr','in','sg','tw','kr','br']]
+          jobs += [(q, 'https://archive.org/advancedsearch.php?'+urllib.parse.urlencode({'q':q,'output':'json','fl[]':'identifier'})) for q in ['6761388855','885987684','"com.google.AIStudio"']]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+              list(pool.map(lambda args: fetch(*args),jobs))
+          PY
+      - name: Install official IPATool
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ipatool-bin"
+          curl --fail --location --retry 2 --silent --show-error https://github.com/majd/ipatool/releases/download/v2.8.1/ipatool-2.8.1-linux-amd64.tar.gz -o "$RUNNER_TEMP/ipatool.tar.gz"
+          tar -xzf "$RUNNER_TEMP/ipatool.tar.gz" -C "$RUNNER_TEMP/ipatool-bin"
+          binary="$(find "$RUNNER_TEMP/ipatool-bin" -type f -name 'ipatool*' | head -n 1)"
+          test -n "$binary"
+          chmod +x "$binary"
+          sudo install "$binary" /usr/local/bin/ipatool
+          ipatool download --help
+      - name: Attempt exact Apple download without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          cd output
+          if ! timeout 90 ipatool download --app-id 6761388855 --external-version-id 885987684 --non-interactive; then
+            echo "::error::Original IPA not recovered. An authenticated Apple account with access to the app may be required; no credentials are used by this public runner."
+            exit 1
+          fi
+          python3 - <<'PY'
+          import pathlib, zipfile, plistlib, hashlib
+          files=list(pathlib.Path('.').glob('*.ipa'))
+          assert len(files)==1, 'No unique IPA recovered'
+          p=files[0]
+          with zipfile.ZipFile(p) as z:
+              pl=[n for n in z.namelist() if n.startswith('Payload/') and n.endswith('.app/Info.plist') and n.count('/')==2]
+              assert len(pl)==1
+              info=plistlib.loads(z.read(pl[0]))
+              assert info.get('CFBundleIdentifier')=='com.google.AIStudio', 'Unexpected bundle identifier'
+              print('Verified bundle ID:', info['CFBundleIdentifier'])
+              print('Version:', info.get('CFBundleShortVersionString'))
+          print('SHA256:',hashlib.file_digest(p.open('rb'),'sha256').hexdigest())
+          PY
+      - name: Upload verified IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-ai-studio-original
+          path: output/*.ipa
+          if-no-files-found: error
