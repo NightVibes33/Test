@@ -1,0 +1,120 @@
+name: AI Studio simulator startup and sign-in readiness
+on:
+  push:
+    branches: [temp/google-ai-studio-recovery-20261201]
+    paths: ['.github/workflows/aistudio-simulator-readiness.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 22
+    steps:
+      - name: Prepare simulator-only copy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          curl -fLsS --retry 2 --max-time 180 'https://github.com/A-Randomm-User/IPA-save/releases/download/AI-Studio/arm64_AI.Studio.1.520.0.ipa' -o original.ipa
+          echo '80042e1f98cb0d58f670a7b1e10d74336b6a8ff3d12a9c84d61dc9b31c50593a  original.ipa' | shasum -a 256 -c -
+          unzip -q original.ipa -d work
+          test "$(uname -m)" = arm64
+          APP="$(find work/Payload -maxdepth 1 -type d -name '*.app' | head -1)"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          python3 - "$APP" <<'PY' | tee evidence/platform-conversion.txt
+          import pathlib, plistlib, struct, sys, subprocess
+          app=pathlib.Path(sys.argv[1])
+          for p in app.rglob('*'):
+              if p.is_symlink() or not p.is_file(): continue
+              with p.open('rb') as f: magic=f.read(4)
+              if magic in (bytes.fromhex('cafebabe'),bytes.fromhex('cafebabf')):
+                  arch=subprocess.run(['lipo','-archs',str(p)],capture_output=True,text=True)
+                  if arch.returncode or 'arm64' not in arch.stdout.split(): continue
+                  tmp=p.with_name(p.name+'.simtmp')
+                  subprocess.run(['lipo',str(p),'-thin','arm64','-output',str(tmp)],check=True)
+                  tmp.replace(p)
+              elif magic!=bytes.fromhex('cffaedfe'): continue
+              data=bytearray(p.read_bytes())
+              if data[:4]!=bytes.fromhex('cffaedfe'): continue
+              cpu=struct.unpack_from('<I',data,4)[0]
+              if cpu!=0x100000c: continue
+              n,sz=struct.unpack_from('<II',data,16); off=32
+              changed=False
+              for _ in range(n):
+                  cmd,size=struct.unpack_from('<II',data,off)
+                  if size<8 or off+size>32+sz: raise ValueError('Invalid load command')
+                  if cmd==0x32 and size>=24 and struct.unpack_from('<I',data,off+8)[0]==2:
+                      struct.pack_into('<I',data,off+8,7)
+                      changed=True
+                  off+=size
+              if changed:
+                  p.write_bytes(data)
+                  print('Retargeted:',p.relative_to(app))
+          for p in app.rglob('Info.plist'):
+              try: info=plistlib.loads(p.read_bytes())
+              except Exception: continue
+              if not isinstance(info,dict): continue
+              if 'iPhoneOS' in info.get('CFBundleSupportedPlatforms',[]):
+                  info['CFBundleSupportedPlatforms']=['iPhoneSimulator']
+                  if 'DTPlatformName' in info: info['DTPlatformName']='iphonesimulator'
+                  p.write_bytes(plistlib.dumps(info,fmt=plistlib.FMT_BINARY))
+          PY
+          codesign --force --deep --sign - "$APP" 2>&1 | tee evidence/signing.txt
+          EXEC="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          xcrun vtool -show-build "$APP/$EXEC" | tee evidence/platform.txt
+      - name: Boot iPhone simulator and launch converted app
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > evidence/devices.json
+          UDID="$(python3 - <<'PY'
+          import json
+          for runtime,devices in reversed(list(json.load(open('evidence/devices.json'))['devices'].items())):
+              if 'iOS' in runtime:
+                  for d in devices:
+                      if d.get('isAvailable') and d['name'].startswith('iPhone'):
+                          print(d['udid']); raise SystemExit
+          raise SystemExit('No iPhone simulator found')
+          PY
+          )"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP" 2>&1 | tee evidence/install.log
+          xcrun simctl launch "$UDID" com.google.AIStudio 2>&1 | tee evidence/launch.log
+          echo "Simulator: $UDID"
+          for delay in 10 20 40 40; do
+            sleep "$delay"
+            stamp="$(date +%s)"
+            xcrun simctl io "$UDID" screenshot "evidence/screen-$stamp.png"
+            xcrun simctl spawn "$UDID" launchctl list | grep -i AIStudio | tee -a evidence/process-status.txt || true
+          done
+          xcrun simctl spawn "$UDID" log show --last 8m --predicate 'process == "AIStudioApp" OR (process == "SpringBoard" AND eventMessage CONTAINS[c] "com.google.AIStudio")' --style compact > /tmp/aistudio-local.log || true
+          python3 - <<'PY'
+          import re, pathlib, collections
+          s=pathlib.Path('/tmp/aistudio-local.log').read_text(errors='replace')
+          patterns={
+              'keychain_missing_entitlement':r'(?i)(?:errSecMissingEntitlement|-34018)',
+              'keychain_item_not_found':r'(?i)(?:errSecItemNotFound|-25300)',
+              'network_error':r'NSURLErrorDomain',
+              'http_400':r'(?i)(?:HTTPStatus.{0,25}400|HTTP.{0,12}400)',
+              'oauth_invalid_client':r'invalid_client',
+              'oauth_invalid_grant':r'invalid_grant',
+              'oauth_redirect_mismatch':r'redirect_uri_mismatch',
+              'dyld_error':r'(?i)(?:Library not loaded|Symbol not found|dyld.*error)',
+              'crash':r'(?i)(?:EXC_BAD_ACCESS|SIGABRT|crash|fatal error)',
+          }
+          counts={k:len(re.findall(v,s)) for k,v in patterns.items()}
+          result='App log lines: '+str(len(s.splitlines()))+'\n'+'\n'.join(f'{k}: {v}' for k,v in counts.items())
+          print(result)
+          pathlib.Path('evidence/runtime-summary.txt').write_text(result)
+          PY
+          find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -iname '*AIStudio*' -print > evidence/crash-report-paths.txt || true
+          cat evidence/crash-report-paths.txt
+          rm -f /tmp/aistudio-local.log
+      - name: Collect simulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aistudio-startup-readiness-evidence
+          path: evidence/
+          if-no-files-found: warn
