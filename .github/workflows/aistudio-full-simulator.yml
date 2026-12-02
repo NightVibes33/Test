@@ -1,0 +1,70 @@
+name: Launch original AI Studio in iOS simulator
+on:
+  push:
+    branches: [temp/google-ai-studio-recovery-20261201]
+    paths: ['.github/workflows/aistudio-full-simulator.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  launch:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - name: Download and inspect original iPhone app
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          curl -fLsS --retry 2 --max-time 180 'https://github.com/A-Randomm-User/IPA-save/releases/download/AI-Studio/arm64_AI.Studio.1.520.0.ipa' -o original.ipa
+          echo '80042e1f98cb0d58f670a7b1e10d74336b6a8ff3d12a9c84d61dc9b31c50593a  original.ipa' | shasum -a 256 -c -
+          unzip -q original.ipa -d work
+          APP="$(find work/Payload -maxdepth 1 -type d -name '*.app' | head -1)"
+          EXEC="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          file "$APP/$EXEC" | tee evidence/executable.txt
+          xcrun vtool -show-build "$APP/$EXEC" | tee evidence/platform.txt
+          xcodebuild -version
+          uname -m
+      - name: Boot a real iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > evidence/devices.json
+          UDID="$(python3 - <<'PY'
+          import json
+          data=json.load(open('evidence/devices.json'))
+          for runtime,ds in reversed(list(data['devices'].items())):
+              if 'iOS' not in runtime: continue
+              for d in ds:
+                  if d.get('isAvailable') and d['name'].startswith('iPhone'):
+                      print(d['udid']); raise SystemExit
+          raise SystemExit('No iOS simulator available')
+          PY
+          )"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl io "$UDID" screenshot evidence/simulator-home.png
+      - name: Install and launch actual archived app
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! xcrun simctl install "$UDID" "$APP" 2>&1 | tee evidence/install.log; then
+            echo "::error::Original device app could not install in simulator"
+            exit 1
+          fi
+          if ! xcrun simctl launch "$UDID" com.google.AIStudio 2>&1 | tee evidence/launch.log; then
+            echo "::error::Original device app could not launch in simulator"
+            exit 1
+          fi
+          sleep 4
+          xcrun simctl io "$UDID" screenshot evidence/aistudio.png
+          xcrun simctl spawn "$UDID" log show --last 1m --predicate 'process == "AIStudio"' --style compact > evidence/app-runtime.log || true
+      - name: Collect simulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aistudio-simulator-evidence
+          path: evidence/
+          if-no-files-found: warn
