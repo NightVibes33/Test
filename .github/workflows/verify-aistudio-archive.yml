@@ -1,0 +1,29 @@
+name: Verify archived Google AI Studio IPA
+on:
+  push:
+    branches: [temp/google-ai-studio-recovery-20261201]
+    paths: ['.github/workflows/verify-aistudio-archive.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Download and inspect archived official build
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 2 --max-time 180 'https://github.com/A-Randomm-User/IPA-save/releases/download/AI-Studio/Official_AI.Studio.1.520.0.ipa' -o Google-AI-Studio-1.520.0.ipa
+          echo '607a9b434fd15bb5f87147bbc4a5b41b0b465e54138429fc43e1fe22104d4935  Google-AI-Studio-1.520.0.ipa' | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile, plistlib
+          with zipfile.ZipFile('Google-AI-Studio-1.520.0.ipa') as z:
+              path=next(n for n in z.namelist() if n.startswith('Payload/') and n.endswith('.app/Info.plist') and n.count('/')==2)
+              info=plistlib.loads(z.read(path))
+              for key in ('CFBundleIdentifier','CFBundleShortVersionString','CFBundleVersion','MinimumOSVersion'):
+                  print(key, info.get(key))
+              assert info['CFBundleIdentifier']=='com.google.AIStudio'
+              assert info['CFBundleShortVersionString']=='1.520.0'
+          PY
