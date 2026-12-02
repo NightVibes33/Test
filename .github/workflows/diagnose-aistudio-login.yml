@@ -1,0 +1,53 @@
+name: Diagnose Google AI Studio sign-in
+on:
+  push:
+    branches: [temp/google-ai-studio-recovery-20261201]
+    paths: ['.github/workflows/diagnose-aistudio-login.yml']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Compare archive variants without executing the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          for variant in Official arm64; do
+            curl -fLsS --retry 2 --max-time 180 "https://github.com/A-Randomm-User/IPA-save/releases/download/AI-Studio/${variant}_AI.Studio.1.520.0.ipa" -o "$variant.ipa"
+          done
+          echo '607a9b434fd15bb5f87147bbc4a5b41b0b465e54138429fc43e1fe22104d4935  Official.ipa' | sha256sum -c -
+          echo '80042e1f98cb0d58f670a7b1e10d74336b6a8ff3d12a9c84d61dc9b31c50593a  arm64.ipa' | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile, plistlib, struct
+          variants={}
+          for name in ('Official','arm64'):
+              with zipfile.ZipFile(name+'.ipa') as z:
+                  root=next(p.rsplit('/',1)[0] for p in z.namelist() if p.startswith('Payload/') and p.endswith('.app/Info.plist') and p.count('/')==2)
+                  info=plistlib.loads(z.read(root+'/Info.plist'))
+                  b=z.read(root+'/'+info['CFBundleExecutable'])
+                  print(name, 'bundle', info.get('CFBundleIdentifier'), 'version', info.get('CFBundleShortVersionString'))
+                  print('URL scheme groups:',len(info.get('CFBundleURLTypes',[])))
+                  print('OAuth config present:',any(k.startswith('GID') for k in info))
+                  print('App transport policy configured:', 'NSAppTransportSecurity' in info)
+                  print('Embedded profile:',root+'/embedded.mobileprovision' in z.namelist())
+                  print('Signature resources:',root+'/_CodeSignature/CodeResources' in z.namelist())
+                  if b[:4]==bytes.fromhex('cffaedfe'):
+                      n=struct.unpack_from('<I',b,16)[0]; pos=32
+                      for _ in range(n):
+                          cmd,size=struct.unpack_from('<II',b,pos)
+                          if cmd in (0x21,0x2c):
+                              print('Mach-O encryption flag:',struct.unpack_from('<I',b,pos+16)[0])
+                          if size<8: break
+                          pos+=size
+                  variants[name]=info
+          for k in ('CFBundleIdentifier','CFBundleURLTypes','LSApplicationQueriesSchemes','NSAppTransportSecurity','GIDClientID','GIDServerClientID'):
+              print(k,'matches:',variants['Official'].get(k)==variants['arm64'].get(k))
+          PY
+      - name: Check public service reachability (no account or tokens)
+        shell: bash
+        run: |
+          for url in 'https://accounts.google.com/.well-known/openid-configuration' 'https://aistudio.google.com/' 'https://gemini.google.com/'; do
+            curl -sS -L --max-time 20 -o /dev/null -w '%{http_code} %{url_effective}\n' "$url" || true
+          done
