@@ -1,0 +1,62 @@
+name: Compare AI Studio historical login compatibility
+on:
+  push:
+    branches: [temp/google-ai-studio-recovery-20261201]
+    paths: ['.github/workflows/aistudio-login-compatibility.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Inspect both historical versions and signing requirements
+        shell: bash
+        run: |
+          set -euo pipefail
+          for version in 1.519.0 1.520.0; do
+            curl -fLsS --retry 2 --max-time 120 "https://github.com/A-Randomm-User/IPA-save/releases/download/AI-Studio/arm64_AI.Studio.$version.ipa" -o "$version.ipa"
+          done
+          echo '3b75ad17167bef1538453bf393a07b20b86c9ffb4347d6c9fc5c2123711350a8  1.519.0.ipa' | sha256sum -c -
+          echo '80042e1f98cb0d58f670a7b1e10d74336b6a8ff3d12a9c84d61dc9b31c50593a  1.520.0.ipa' | sha256sum -c -
+          python3 - <<'PY'
+          import zipfile, plistlib, struct, hashlib, json
+          def entitlements(data):
+              if data[:4]!=bytes.fromhex('cffaedfe'): return {}
+              pos=32
+              for _ in range(struct.unpack_from('<I',data,16)[0]):
+                  cmd,size=struct.unpack_from('<II',data,pos)
+                  if cmd==0x1d:
+                      off,n=struct.unpack_from('<II',data,pos+8)
+                      sig=data[off:off+n]
+                      if len(sig)<12: return {}
+                      magic,length,count=struct.unpack_from('>III',sig)
+                      if magic!=0xfade0cc0: return {}
+                      for i in range(count):
+                          typ,ptr=struct.unpack_from('>II',sig,12+8*i)
+                          if typ==5:
+                              m,l=struct.unpack_from('>II',sig,ptr)
+                              return plistlib.loads(sig[ptr+8:ptr+l])
+                  if size<8: break
+                  pos+=size
+              return {}
+          vals={}
+          for v in ('1.519.0','1.520.0'):
+              with zipfile.ZipFile(v+'.ipa') as z:
+                  p=next(n for n in z.namelist() if n.startswith('Payload/') and n.endswith('.app/Info.plist') and n.count('/')==2)
+                  root=p.rsplit('/',1)[0]
+                  info=plistlib.loads(z.read(p))
+                  ent=entitlements(z.read(root+'/'+info['CFBundleExecutable']))
+                  print(v,'bundle:',info.get('CFBundleIdentifier'),'build:',info.get('CFBundleVersion'))
+                  print('Entitlement names:',sorted(ent))
+                  for key in ('application-identifier','com.apple.developer.team-identifier','keychain-access-groups','com.apple.security.application-groups','com.apple.developer.associated-domains'):
+                      value=ent.get(key)
+                      print(key, 'present' if value else 'absent', 'entries',len(value) if isinstance(value,list) else int(bool(value)))
+                  print('URL callback groups:',len(info.get('CFBundleURLTypes',[])))
+                  print('Authentication-related resource filenames:',[n.rsplit('/',1)[-1] for n in z.namelist() if n.endswith('.plist') and any(k in n.lower() for k in ('google','oauth','signin','authconfig'))][:30])
+                  vals[v]=(info,ent)
+          a,b=vals.values()
+          for key in ('CFBundleIdentifier','CFBundleURLTypes','LSApplicationQueriesSchemes','NSAppTransportSecurity','GIDClientID','GIDServerClientID'):
+              print('Versions match',key,a[0].get(key)==b[0].get(key))
+          print('Same signing entitlement values:',a[1]==b[1])
+          PY
