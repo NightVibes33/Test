@@ -1,0 +1,29 @@
+name: Security lab baseline
+on:
+  push:
+    branches: [temp/security-lab-20261204]
+    paths:
+      - '.github/workflows/security-lab-baseline.yml'
+      - 'security-lab/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify available tools and isolated temporary workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          git --version
+          python3 --version
+          bash --version | sed -n '1p'
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          chmod 700 "$work"
+          test "$(stat -c %a "$work")" = 700
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/python" -I -c 'import pathlib, tempfile; print("Local synthetic test environment ready")'
+          echo 'Baseline checks passed; no external target was tested.'
