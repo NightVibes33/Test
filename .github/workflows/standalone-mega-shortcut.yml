@@ -1,0 +1,27 @@
+name: Sign standalone Mega Source Importer
+on:
+  push:
+    branches: [temp/mega-source-standalone-20261206]
+    paths: [mega-shortcut/**, .github/workflows/standalone-mega-shortcut.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate standalone shortcut
+        run: python3 mega-shortcut/build.py "Mega-Source-Importer-Standalone-unsigned.shortcut"
+      - name: Sign with Apple Shortcuts
+        run: |
+          set -euo pipefail
+          shortcuts sign --mode anyone --input "$PWD/Mega-Source-Importer-Standalone-unsigned.shortcut" --output "$PWD/Mega-Source-Importer-Standalone.shortcut"
+          python3 -c 'from pathlib import Path; b=Path("Mega-Source-Importer-Standalone.shortcut").read_bytes(); assert b[:4]==b"AEA1" and len(b)>1000'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mega-Source-Importer-Standalone
+          path: Mega-Source-Importer-Standalone.shortcut
+          if-no-files-found: error
+          retention-days: 30
