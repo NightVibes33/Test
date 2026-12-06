@@ -71,8 +71,8 @@ def launch(installer, urls):
 
     list_id, group = str(uuid.uuid4()), str(uuid.uuid4())
     action("gettext", {"WFTextActionText": "\n".join(links), "UUID": value_id})
-    action("text.split", {"text": result(value_id, "Text"),
-                          "separator": "New Lines", "UUID": list_id})
+    # Split Text defaults to newlines.
+    action("text.split", {"text": result(value_id, "Text"), "UUID": list_id})
     action("repeat.each", {"WFInput": result(list_id, "Split Text"),
                            "GroupingIdentifier": group, "WFControlFlowMode": 0})
     action("openurl", {"WFInput": attachment({"Type": "Variable", "VariableName": "Repeat Item"})})
