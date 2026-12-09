@@ -1,0 +1,55 @@
+name: Blurr project exposure native pass
+on:
+  push:
+    branches: [temp/blurr-metal-probe-20261208]
+    paths: ['.github/workflows/blurr-project-pass.yml']
+permissions:
+  contents: read
+jobs:
+  project-pass:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - name: Prepare authorized single-pass test fixture
+        run: |
+          mkdir -p "$RUNNER_TEMP/blurr-probe"
+          cd "$RUNNER_TEMP/blurr-probe"
+          python3 - <<'PY'
+          import base64, hashlib, io, pathlib, zipfile
+          data = base64.b64decode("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", validate=True)
+          assert hashlib.sha256(data).hexdigest() == "f6d58f1757aad642fd9138f0218a19748007357a56090a1e7be8695ee4183ac5"
+          with zipfile.ZipFile(io.BytesIO(data)) as z:
+              for name in z.namelist():
+                  assert pathlib.Path(name).name == name
+              z.extractall()
+          for p in pathlib.Path(".").glob("*.metal"):
+              assert hashlib.sha256(p.read_bytes()).hexdigest() == p.stem
+          print("Project-derived exposure shader pair and 4x4 texture verified")
+          PY
+      - name: Compile native pass runner and execute original shader pair
+        run: |
+          cd "$RUNNER_TEMP/blurr-probe"
+          xcrun swiftc MetalPass.swift -framework Metal -o metal-pass
+          ./metal-pass pass.json
+      - name: Verify actual project pass pixel output
+        run: |
+          cd "$RUNNER_TEMP/blurr-probe"
+          python3 - <<'PY'
+          import pathlib, struct, hashlib
+          src = pathlib.Path("input.rgba").read_bytes()
+          dst = pathlib.Path("output.rgba").read_bytes()
+          offset, gamma, intensity = struct.unpack("<3f", pathlib.Path("fragment.bin").read_bytes())
+          assert offset == 0 and gamma > 0
+          assert len(src) == len(dst) == 64
+          assert src[3::4] == dst[3::4]
+          assert src != dst
+          errors = []
+          for i, (a, b) in enumerate(zip(src, dst)):
+              if i % 4 != 3:
+                  expected = round(min(1., (a/255.)**(1/gamma)*2**(intensity*.5))*255)
+                  errors.append(abs(expected-b))
+          assert max(errors) <= 2, f"Pixel mismatch: {max(errors)}"
+          print("PASS: original project shader, saved uniforms, exact alpha and RGB tolerance:", max(errors))
+          print("Output SHA256:", hashlib.sha256(dst).hexdigest())
+          print("Scope: single isolated exposure effect, NOT a timeline or native parity test")
+          PY
