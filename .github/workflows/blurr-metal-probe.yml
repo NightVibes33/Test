@@ -1,0 +1,83 @@
+name: Blurr native Metal capability probe
+on:
+  push:
+    branches: [temp/blurr-metal-probe-20261208]
+    paths: ['.github/workflows/blurr-metal-probe.yml']
+permissions:
+  contents: read
+jobs:
+  metal:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - name: Inspect host and SDK
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          system_profiler SPDisplaysDataType
+      - name: Compile and execute original synthetic Metal render probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/probe.swift" <<'SWIFT'
+          import Foundation
+          import Metal
+          import Darwin
+          func fail(_ message: String) -> Never {
+              FileHandle.standardError.write(Data((message + "\n").utf8))
+              exit(1)
+          }
+          guard let device = MTLCreateSystemDefaultDevice() else {
+              fail("BLOCKER: No Metal device exposed by this runner")
+          }
+          print("Metal device: \(device.name)")
+          let shader = """
+          #include <metal_stdlib>
+          using namespace metal;
+          vertex float4 test_vertex(uint id [[vertex_id]]) {
+              const float2 p[3] = {float2(-1,-1), float2(3,-1), float2(-1,3)};
+              return float4(p[id],0,1);
+          }
+          fragment float4 test_fragment() { return float4(1,0,0,1); }
+          """
+          do {
+              let library = try device.makeLibrary(source: shader, options: nil)
+              let p = MTLRenderPipelineDescriptor()
+              p.vertexFunction = library.makeFunction(name: "test_vertex")
+              p.fragmentFunction = library.makeFunction(name: "test_fragment")
+              p.colorAttachments[0].pixelFormat = .rgba8Unorm
+              let pipeline = try device.makeRenderPipelineState(descriptor: p)
+              let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 8, height: 8, mipmapped: false)
+              d.storageMode = .shared
+              d.usage = [.renderTarget, .shaderRead]
+              guard let texture = device.makeTexture(descriptor: d),
+                    let queue = device.makeCommandQueue(),
+                    let buffer = queue.makeCommandBuffer() else { fail("Metal allocation failed") }
+              let pass = MTLRenderPassDescriptor()
+              pass.colorAttachments[0].texture = texture
+              pass.colorAttachments[0].loadAction = .clear
+              pass.colorAttachments[0].storeAction = .store
+              pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+              guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { fail("Render encoder unavailable") }
+              encoder.setRenderPipelineState(pipeline)
+              encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+              encoder.endEncoding()
+              buffer.commit()
+              buffer.waitUntilCompleted()
+              guard buffer.status == .completed else { fail("GPU execution failed: \(String(describing: buffer.error))") }
+              var pixels = [UInt8](repeating: 0, count: 8*8*4)
+              pixels.withUnsafeMutableBytes { memory in
+                  texture.getBytes(memory.baseAddress!, bytesPerRow: 8*4, from: MTLRegionMake2D(0,0,8,8), mipmapLevel: 0)
+              }
+              for i in stride(from: 0, to: pixels.count, by: 4) {
+                  guard Array(pixels[i..<i+4]) == [255,0,0,255] else { fail("GPU pixel verification failed at \(i/4)") }
+              }
+              print("PASS: MSL compilation, vertex/fragment execution, render target and 64 exact RGBA pixels")
+          } catch {
+              fail("Metal compilation/pipeline failed: \(error)")
+          }
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/probe.swift" -framework Metal -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe"
