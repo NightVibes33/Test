@@ -42,19 +42,18 @@ final class StudioModel: ObservableObject {
         return {bridge:reply.ok === true && caps.programmingSupported === false && blocked.ok === false,
                 hid:pageHID, usb:pageUSB};
         """
-        webView.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page) { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                switch result {
-                case .success(let value):
-                    let dict = value as? [String: Any]
-                    self.diagnostics.webHID = dict?["hid"] as? Bool
-                    self.diagnostics.webUSB = dict?["usb"] as? Bool
-                    self.diagnostics.bridgeVerified = dict?["bridge"] as? Bool == true
-                    self.diagnostics.log(self.diagnostics.bridgeVerified ? "Bridge self-test passed" : "Bridge self-test failed")
-                case .failure:
-                    self.diagnostics.bridgeVerified = false; self.diagnostics.log("Bridge self-test failed")
-                }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let value = try await self.webView.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page)
+                let dict = value as? [String: Any]
+                self.diagnostics.webHID = dict?["hid"] as? Bool
+                self.diagnostics.webUSB = dict?["usb"] as? Bool
+                self.diagnostics.bridgeVerified = dict?["bridge"] as? Bool == true
+                self.diagnostics.log(self.diagnostics.bridgeVerified ? "Bridge self-test passed" : "Bridge self-test failed")
+            } catch {
+                self.diagnostics.bridgeVerified = false
+                self.diagnostics.log("Bridge self-test failed")
             }
         }
     }
