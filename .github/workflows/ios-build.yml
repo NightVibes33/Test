@@ -2,6 +2,8 @@ name: LiveContainer iOS build
 
 on:
   push:
+    branches-ignore:
+      - 'temp/zenmobile-ios'
   pull_request:
   workflow_dispatch:
 

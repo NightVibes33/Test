@@ -1,0 +1,59 @@
+name: ZenMobile iOS unsigned IPA
+on:
+  push:
+    branches:
+      - 'temp/zenmobile-ios'
+    paths:
+      - 'ZenMobile/**'
+      - '.github/workflows/zenmobile-ios.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/temp/zenmobile-ios'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Confirm runner and SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          sw_vers
+      - name: Run core unit tests
+        run: |
+          swift test --package-path ZenMobile/Core
+          node ZenMobile/Core/bridge-shim.test.cjs
+      - name: Generate application project
+        run: |
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+          cd ZenMobile
+          xcodegen generate
+      - name: Build unsigned iPhone application
+        working-directory: ZenMobile
+        run: |
+          set -euo pipefail
+          xcodebuild -project ZenMobile.xcodeproj -scheme ZenMobile -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ZenMobileDerived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 build
+      - name: Validate and package unsigned IPA
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/ZenMobileDerived/Build/Products/Release-iphoneos/ZenMobile.app"
+          test -d "$app"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.nightvibes33.zenmobile
+          /usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$app/Info.plist"
+          lipo -verify_arch arm64 "$app/ZenMobile"
+          mkdir -p "$RUNNER_TEMP/ZenMobileIPA/Payload"
+          ditto "$app" "$RUNNER_TEMP/ZenMobileIPA/Payload/ZenMobile.app"
+          (cd "$RUNNER_TEMP/ZenMobileIPA" && ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/ZenMobile-unsigned.ipa")
+          unzip -t "$GITHUB_WORKSPACE/ZenMobile-unsigned.ipa"
+          shasum -a 256 "$GITHUB_WORKSPACE/ZenMobile-unsigned.ipa" | tee "$GITHUB_WORKSPACE/ZenMobile-unsigned.ipa.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZenMobile-unsigned-ipa
+          path: |
+            ZenMobile-unsigned.ipa
+            ZenMobile-unsigned.ipa.sha256
+          if-no-files-found: error
