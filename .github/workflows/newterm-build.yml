@@ -1,0 +1,111 @@
+name: NewTerm 3 Beta build
+
+on:
+  push:
+    branches:
+      - 'temp/**'
+    paths:
+      - 'ThirdParty/NewTerm/**'
+      - '.github/workflows/newterm-build.yml'
+      - 'docs/NEWTERM_INTEGRATION.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out the branch and pinned submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.2'
+
+      - name: Install NewTerm's Markdown build dependency
+        run: |
+          set -euo pipefail
+          if ! command -v cmark >/dev/null 2>&1; then
+            brew install cmark
+          fi
+
+      - name: Verify the pinned NewTerm project
+        run: |
+          set -euo pipefail
+          test -f ThirdParty/NewTerm/NewTerm.xcodeproj/project.pbxproj
+          test -f ThirdParty/NewTerm/App/Supporting\ Files/Info.plist
+          test -f ThirdParty/NewTerm/Vendor/libiosexec/libiosexec.xcframework/Info.plist
+          git -C ThirdParty/NewTerm rev-parse --verify HEAD
+          xcodebuild \
+            -project ThirdParty/NewTerm/NewTerm.xcodeproj \
+            -scheme 'NewTerm (iOS)' \
+            -showBuildSettings >/dev/null
+
+      - name: Resolve SwiftPM dependencies
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -resolvePackageDependencies \
+            -project ThirdParty/NewTerm/NewTerm.xcodeproj \
+            -scheme 'NewTerm (iOS)'
+
+      - name: Archive NewTerm without signing
+        run: |
+          set -euo pipefail
+          rm -rf build
+          mkdir -p build
+          xcodebuild archive \
+            -project ThirdParty/NewTerm/NewTerm.xcodeproj \
+            -scheme 'NewTerm (iOS)' \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/NewTerm.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/NewTermDerivedData" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            DEVELOPMENT_TEAM='' \
+            PROVISIONING_PROFILE_SPECIFIER=''
+
+      - name: Package and verify the unsigned IPA
+        run: |
+          set -euo pipefail
+          archive_apps='build/NewTerm.xcarchive/Products/Applications'
+          app_path="$(find "$archive_apps" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$app_path"
+          test -d "$app_path"
+
+          mkdir -p build/Payload
+          ditto "$app_path" build/Payload/NewTerm.app
+
+          test -f build/Payload/NewTerm.app/Info.plist
+          test -f build/Payload/NewTerm.app/Themes.plist
+          test -f build/Payload/NewTerm.app/bell.m4a
+          test -x build/Payload/NewTerm.app/NewTermLoginHelper
+
+          (cd build && ditto -c -k --sequesterRsrc --keepParent Payload NewTerm-unsigned.ipa)
+          unzip -t build/NewTerm-unsigned.ipa
+          unzip -l build/NewTerm-unsigned.ipa | tee build/ipa-contents.txt
+          grep -F 'Payload/NewTerm.app/Info.plist' build/ipa-contents.txt
+          shasum -a 256 build/NewTerm-unsigned.ipa > build/SHA256SUMS.txt
+
+      - name: Upload NewTerm artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NewTerm-3-beta-unsigned-ipa
+          path: |
+            build/NewTerm-unsigned.ipa
+            build/SHA256SUMS.txt
+            build/ipa-contents.txt
+          if-no-files-found: error
