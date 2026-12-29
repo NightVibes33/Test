@@ -7,7 +7,7 @@ The integration is deliberately a companion target. The main project in this rep
 ## What the branch provides
 
 - The NewTerm source is pinned to commit `cf74efb27e65a5cc7021c317c18d26b3e5cc6cb3`.
-- `.github/workflows/newterm-build.yml` builds the upstream `NewTerm (iOS)` scheme on a macOS runner.
+- `.github/workflows/newterm-build.yml` validates the pinned source on `ubuntu-24.04`, then builds the upstream `NewTerm (iOS)` scheme on `macos-26` with Xcode 26.4.
 - The workflow archives with signing disabled, packages `NewTerm.app` into an unsigned IPA, checks the required app resources, and uploads a SHA-256 checksum.
 - The upstream Apache-2.0 license remains with the submodule.
 
