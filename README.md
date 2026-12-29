@@ -15,3 +15,5 @@ GitHub Actions tests the interpreter, applies the overlay to the pinned LiveCont
 ## NewTerm 3 Beta test branch
 
 The `temp/newterm-beta` branch also pins the upstream [NewTerm 3 Beta](https://github.com/hbang/NewTerm) project under `ThirdParty/NewTerm`. Its separate workflow builds an unsigned NewTerm IPA and verifies the app bundle. NewTerm remains a companion jailbreak application; it is not copied into or silently merged with the LiveContainer app. See [docs/NEWTERM_INTEGRATION.md](docs/NEWTERM_INTEGRATION.md) for the build and `.deb` packaging notes.
+
+For a user-space Lara-to-NewTerm handoff, read [docs/LARA_TO_NEWTERM_FOLLOWUP.md](docs/LARA_TO_NEWTERM_FOLLOWUP.md) and [docs/LARA_TO_NEWTERM_SAFE_INTEGRATION.md](docs/LARA_TO_NEWTERM_SAFE_INTEGRATION.md).
